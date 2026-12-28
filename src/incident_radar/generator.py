@@ -374,7 +374,11 @@ def generate_telemetry(
                             if is_503
                             else None
                         ),
-                        latency_ms=rng.uniform(900.0, 2400.0) if is_503 else rng.uniform(350.0, 950.0),
+                        latency_ms=(
+                            rng.uniform(900.0, 2400.0)
+                            if is_503
+                            else rng.uniform(350.0, 950.0)
+                        ),
                         estimated_cost_usd=0.00025,
                         is_injected_fault=True,
                         fault_scenario=scenario,

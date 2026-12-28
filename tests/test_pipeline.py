@@ -70,9 +70,8 @@ class TestPipeline(unittest.TestCase):
                 db_path, 18, 23, ["KMS.AccessDeniedException", "AccessDenied"], limit=5
             )
             self.assertEqual(len(evidence), 5)
-            self.assertTrue(
-                all(e["error_code"] in {"KMS.AccessDeniedException", "AccessDenied"} for e in evidence)
-            )
+            allowed_codes = {"KMS.AccessDeniedException", "AccessDenied"}
+            self.assertTrue(all(e["error_code"] in allowed_codes for e in evidence))
 
 
 if __name__ == "__main__":

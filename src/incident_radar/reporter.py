@@ -141,7 +141,8 @@ def _build_markdown(
         f"- **Run mode**: `{metadata.get('mode', 'synthetic')}`",
         f"- **Seed**: `{metadata.get('seed')}`",
         f"- **Windows**: `{stats.gold_windows}` (5-minute buckets)",
-        f"- **Events processed**: `{stats.bronze_total}` (Bronze inserted: `{stats.bronze_inserted}`)",
+        f"- **Events processed**: `{stats.bronze_total}` "
+        f"(Bronze inserted: `{stats.bronze_inserted}`)",
         f"- **SQLite DB**: `{stats.db_path}` (`{stats.db_size_bytes:,}` bytes)",
         f"- **Runtime**: `{metadata.get('runtime_ms', 0):.1f}` ms",
         "",
@@ -149,8 +150,10 @@ def _build_markdown(
         "",
         "| Metric | Value |",
         "| --- | ---: |",
-        f"| Evaluated windows | {evaluation.evaluated_windows} (warmup skipped: {evaluation.warmup_windows}) |",
-        f"| TP / FP / FN / TN | {evaluation.tp} / {evaluation.fp} / {evaluation.fn} / {evaluation.tn} |",
+        f"| Evaluated windows | {evaluation.evaluated_windows} "
+        f"(warmup skipped: {evaluation.warmup_windows}) |",
+        f"| TP / FP / FN / TN | {evaluation.tp} / {evaluation.fp} / "
+        f"{evaluation.fn} / {evaluation.tn} |",
         f"| Precision | {evaluation.precision:.4f} |",
         f"| Recall | {evaluation.recall:.4f} |",
         f"| F1 Score | {evaluation.f1:.4f} |",
@@ -170,8 +173,10 @@ def _build_markdown(
             [
                 f"### {inc.incident_id}: {inc.title}",
                 "",
-                f"- **Severity**: `{inc.severity}` | **Scenario**: `{inc.scenario}` | **Domain**: `{inc.domain}`",
-                f"- **Window Range**: `w{inc.start_window}`–`w{inc.end_window}` ({inc.start_time} to {inc.end_time}, {inc.duration_minutes} min)",
+                f"- **Severity**: `{inc.severity}` | **Scenario**: `{inc.scenario}` "
+                f"| **Domain**: `{inc.domain}`",
+                f"- **Window Range**: `w{inc.start_window}`–`w{inc.end_window}` "
+                f"({inc.start_time} to {inc.end_time}, {inc.duration_minutes} min)",
                 f"- **Triggered Metrics**: {', '.join(f'`{m}`' for m in inc.triggered_metrics)}",
                 f"- **Peak Signals**: `{json.dumps(inc.peak_signals, sort_keys=True)}`",
                 f"- **Runbook**: `{inc.runbook_path}`",
@@ -203,7 +208,8 @@ def _build_markdown(
                     "",
                     "**Sample Silver Evidence Events**:",
                     "",
-                    "| Event ID | Window | Service | Error Code | Status | Latency (ms) | Resource |",
+                    "| Event ID | Window | Service | Error Code | Status | "
+                    "Latency (ms) | Resource |",
                     "| --- | ---: | --- | --- | ---: | ---: | --- |",
                 ]
             )
@@ -429,7 +435,10 @@ def _build_html(
   table {{ width: 100%; border-collapse: collapse; font-size: 0.84rem; margin-top: 8px; }}
   th, td {{ border: 1px solid var(--border); padding: 6px 8px; text-align: left; }}
   th {{ background: #f1f5f9; }}
-  code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85em; }}
+  code {{
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.85em;
+  }}
   footer {{ margin-top: 20px; color: var(--muted); font-size: 0.8rem; text-align: center; }}
 </style>
 </head>
@@ -438,20 +447,50 @@ def _build_html(
   <header>
     <div>
       <h1>AWS Incident Radar</h1>
-      <div class="subtitle">Offline SQLite Medallion + Rolling Z-score / EWMA Statistical Anomaly Report (zero external CDN)</div>
+      <div class="subtitle">
+        Offline SQLite Medallion + Rolling Z-score / EWMA Report (zero external CDN)
+      </div>
     </div>
-    <div class="subtitle">Mode: {html.escape(str(metadata.get("mode", "synthetic")))} | Seed: {html.escape(str(metadata.get("seed")))} | Runtime: {metadata.get("runtime_ms", 0):.1f} ms</div>
+    <div class="subtitle">
+      Mode: {html.escape(str(metadata.get("mode", "synthetic")))} |
+      Seed: {html.escape(str(metadata.get("seed")))} |
+      Runtime: {metadata.get("runtime_ms", 0):.1f} ms
+    </div>
   </header>
 
   <section class="kpi-grid">
-    <div class="kpi"><div class="label">Bronze Events</div><div class="value">{stats.bronze_total:,}</div></div>
-    <div class="kpi"><div class="label">Gold Windows</div><div class="value">{stats.gold_windows}</div></div>
-    <div class="kpi"><div class="label">Incidents</div><div class="value">{len(incidents)}</div></div>
-    <div class="kpi"><div class="label">Precision</div><div class="value">{evaluation.precision:.3f}</div></div>
-    <div class="kpi"><div class="label">Recall</div><div class="value">{evaluation.recall:.3f}</div></div>
-    <div class="kpi"><div class="label">F1 Score</div><div class="value">{evaluation.f1:.3f}</div></div>
-    <div class="kpi"><div class="label">FPR</div><div class="value">{evaluation.fpr:.3f}</div></div>
-    <div class="kpi"><div class="label">TP / FP / FN / TN</div><div class="value">{evaluation.tp}/{evaluation.fp}/{evaluation.fn}/{evaluation.tn}</div></div>
+    <div class="kpi">
+      <div class="label">Bronze Events</div>
+      <div class="value">{stats.bronze_total:,}</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Gold Windows</div>
+      <div class="value">{stats.gold_windows}</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Incidents</div>
+      <div class="value">{len(incidents)}</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Precision</div>
+      <div class="value">{evaluation.precision:.3f}</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Recall</div>
+      <div class="value">{evaluation.recall:.3f}</div>
+    </div>
+    <div class="kpi">
+      <div class="label">F1 Score</div>
+      <div class="value">{evaluation.f1:.3f}</div>
+    </div>
+    <div class="kpi">
+      <div class="label">FPR</div>
+      <div class="value">{evaluation.fpr:.3f}</div>
+    </div>
+    <div class="kpi">
+      <div class="label">TP / FP / FN / TN</div>
+      <div class="value">{evaluation.tp}/{evaluation.fp}/{evaluation.fn}/{evaluation.tn}</div>
+    </div>
   </section>
 
   <h2>Telemetry Time Series</h2>
@@ -460,7 +499,10 @@ def _build_html(
   <h2>Correlated Incident Reports</h2>
   <section>{''.join(incident_cards)}</section>
 
-  <footer>Generated locally by aws-incident-radar using Python standard library only. Self-contained inline SVG dashboard.</footer>
+  <footer>
+    Generated locally by aws-incident-radar using Python standard library only.
+    Self-contained inline SVG dashboard.
+  </footer>
 </div>
 </body>
 </html>
