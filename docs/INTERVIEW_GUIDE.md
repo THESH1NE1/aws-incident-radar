@@ -11,7 +11,7 @@ Tailored for **Statistics + Informatics (Cloud Computing)** targeting North Amer
 **Cloud / DevOps / SRE focus**
 - Engineered a zero-cost Python/SQLite AWS telemetry observability pipeline (`6,678` events across `72` 5-minute Medallion windows in `301.9 ms`) pairing Rolling Z-score and EWMA control charts with anti-baseline-poisoning guards, achieving `1.0000` F1 (`TP=18, FP=0, FN=0`) on 3 injected outage modes and `0.0000` FPR across `60` pure-baseline windows (verified across 5 random seeds).
 - Authored modular Terraform (`>= 1.10`, S3 native `use_lockfile = true` backend) provisioning CMK-encrypted S3/CloudWatch/SNS, TLS-only bucket policies, lifecycle cost tiering (`STANDARD_IA` → `GLACIER_IR`), AWS Budgets/Cost Anomaly alerts, and least-privilege IAM roles scoped with `kms:ViaService` (zero `*` wildcards).
-- Built hardened multi-stage non-root Docker packaging (`read_only: true`, `cap_drop: ALL`, `no-new-privileges`) and least-privilege GitHub Actions CI/CD (`permissions: {}`, Python `3.12`/`3.13` matrix, `ruff`, `pytest --cov`, `terraform validate`, Trivy scans).
+- Built hardened multi-stage non-root Docker packaging (`read_only: true`, `cap_drop: ALL`, `no-new-privileges`) and least-privilege GitHub Actions CI/CD (`permissions: {}`, Python `3.12`/`3.13` matrix, `ruff`, `pytest --cov` at `85.23%` coverage, `terraform validate`, and Trivy IaC/container scans — all verified green).
 
 **Data / Analytics focus**
 - Designed an idempotent SQLite Medallion lakehouse (`bronze_events` → indexed `silver_events` → `gold_metric_windows` with nearest-rank P95 latency and estimated USD cost) processing `5,084–6,678` events in `228.6–301.9 ms` with `0` duplicate rows on replay, plus a documented S3/Parquet/Athena migration ADR.
@@ -63,7 +63,7 @@ Tailored for **Statistics + Informatics (Cloud Computing)** targeting North Amer
 
 ## 5. Honest Limitations (Say Proactively)
 
-1. **No live AWS deployment yet**: I do not have an active AWS account or credits in this environment; Terraform (`16` `.tf` files), Docker Compose, and GitHub Actions YAML were validated statically locally (syntax/braces, `permissions: {}`, `kms:ViaService`, no `*` wildcards, zero external dashboard URLs). Live `terraform validate`, Trivy scans, and Docker builds run in CI once pushed to GitHub.
+1. **No live AWS `terraform apply` yet**: I do not have an active AWS account or credits in this environment. Python `3.12`/`3.13` (`ruff`, `pytest --cov` at `85.23%`), Terraform `fmt`/`validate`/Trivy IaC scans, and hardened Docker build/smoke/Trivy image scans are verified green in GitHub Actions CI, while live `terraform apply` against an AWS account has not been executed.
 2. **Stationary baseline**: Trailing 12-window (1-hour) baselines assume short-term stationarity and do not account for diurnal/weekly traffic cycles.
 3. **Storage overhead in SQLite**: Retaining raw JSON in `bronze_events` alongside structured columns and 3 indexes in `silver_events` produces a `7.40 MB` DB for `6,678` events (`~1.1 KB/event`), which is fine locally but motivates Parquet compression on S3 in production.
 4. **Fixed scenario templates**: Deterministic RCA only handles the 3 modeled AWS failure domains (`iam_kms_s3`, `lambda_compute`, `api_cost`).

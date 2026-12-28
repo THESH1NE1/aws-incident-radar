@@ -1,5 +1,9 @@
 # AWS Incident Radar
 
+[![CI](https://github.com/THESH1NE1/aws-incident-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/THESH1NE1/aws-incident-radar/actions/workflows/ci.yml)
+[![Terraform](https://github.com/THESH1NE1/aws-incident-radar/actions/workflows/terraform.yml/badge.svg)](https://github.com/THESH1NE1/aws-incident-radar/actions/workflows/terraform.yml)
+[![Docker](https://github.com/THESH1NE1/aws-incident-radar/actions/workflows/docker.yml/badge.svg)](https://github.com/THESH1NE1/aws-incident-radar/actions/workflows/docker.yml)
+
 **Zero-cost, pure-Python AWS telemetry Medallion pipeline, statistical anomaly detector (Rolling Z-score + EWMA), and deterministic Root Cause Analysis (RCA) toolkit** — paired with hardened Docker packaging, modular Terraform (`>= 1.10`), and least-privilege GitHub Actions CI/CD.
 
 > Built to bridge **Statistical Process Control (SPC)** with **AWS Cloud / Data / DevOps / Cloud Support engineering** — runnable end-to-end on any laptop in ~300 ms with **zero AWS credentials and zero third-party runtime dependencies**.
@@ -124,6 +128,8 @@ Every workflow declares top-level `permissions: {}`, least-privilege per-job per
 - [`docker.yml`](.github/workflows/docker.yml): Buildx build, hardened container smoke test (`--read-only --cap-drop=ALL`), and Trivy image scan.
 - [`dependabot.yml`](.github/dependabot.yml): Weekly updates for `github-actions`, `pip`, `docker`, and `terraform`.
 
+> **Verified green in GitHub Actions** (`main` commit `333041b`): Python `3.12` & `3.13` passed `ruff check`, `ruff format --check`, dual CLI smoke tests, and `pytest --cov` (`15/15` passed, **`85.23%`** coverage); Terraform passed `fmt -check`, `validate` across all 3 modules + `dev`, and Trivy IaC scanning; Docker passed Buildx build, hardened `--read-only --cap-drop=ALL` smoke testing, and Trivy image scanning.
+
 ## Documentation
 
 - **Architecture Decision Records**: [`docs/adr/0001`](docs/adr/0001-sqlite-local-medallion-and-aws-migration.md) (SQLite → S3/Athena migration) · [`docs/adr/0002`](docs/adr/0002-statistical-anomaly-detection-and-deterministic-rca.md) (Rolling Z-score + EWMA & deterministic RCA)
@@ -132,7 +138,7 @@ Every workflow declares top-level `permissions: {}`, least-privilege per-job per
 
 ## Honest Limitations
 
-- **Synthetic telemetry only**: No live AWS account was used; Terraform, Docker, and GitHub Actions workflows have passed local static validation (YAML parsing, brace balance, policy/security assertions), while live `terraform validate`, Trivy scans, and Docker builds are executed in CI upon push.
+- **Synthetic telemetry only (no live `terraform apply`)**: No live AWS account was used. Python `3.12`/`3.13` (`ruff`, `pytest --cov` at `85.23%`), Terraform `fmt`/`validate`/Trivy IaC scans, and hardened Docker build/smoke/Trivy image scans are verified green in GitHub Actions CI, while live `terraform apply` against an AWS account has not been executed.
 - **Stationary trailing baseline**: The 12-window (1-hour) trailing baseline does not yet model diurnal or weekly seasonality (e.g., business-hour traffic ramps).
 - **Single-node SQLite footprint**: Payload text is stored in both `bronze_events` and `silver_events` (~7.40 MB for 6,678 events), making it ideal for local validation and demos rather than multi-TB production streams.
 - **Deterministic RCA scope**: Only the 3 modeled fault domains (`iam_kms_s3`, `lambda_compute`, `api_cost`) have tailored remediation templates and runbooks.
