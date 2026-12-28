@@ -131,12 +131,7 @@ def _render_svg_chart(
 
 def _escape_md(value: object) -> str:
     text = str(value).replace("\r", " ").replace("\n", " ")
-    return (
-        text.replace("|", "\\|")
-        .replace("`", "\\`")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-    )
+    return text.replace("|", "\\|").replace("`", "\\`").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _build_markdown(
