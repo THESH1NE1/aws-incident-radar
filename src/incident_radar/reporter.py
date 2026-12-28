@@ -287,9 +287,7 @@ def _build_html(
             metrics_html = " ".join(
                 f'<span class="pill">{html.escape(m)}</span>' for m in inc.triggered_metrics
             )
-            steps_html = "".join(
-                f"<li>{html.escape(step)}</li>" for step in inc.remediation_steps
-            )
+            steps_html = "".join(f"<li>{html.escape(step)}</li>" for step in inc.remediation_steps)
             policy_html = ""
             if inc.iam_kms_policy_snippet:
                 policy_json = json.dumps(inc.iam_kms_policy_snippet, indent=2)
@@ -497,7 +495,7 @@ def _build_html(
   <section class="chart-grid">{charts}</section>
 
   <h2>Correlated Incident Reports</h2>
-  <section>{''.join(incident_cards)}</section>
+  <section>{"".join(incident_cards)}</section>
 
   <footer>
     Generated locally by aws-incident-radar using Python standard library only.

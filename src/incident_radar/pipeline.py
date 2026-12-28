@@ -170,9 +170,7 @@ def run_medallion_pipeline(
             total_events = len(rows)
             error_events = sum(int(r["is_error"]) for r in rows)
             error_rate = round(error_events / total_events, 6) if total_events else 0.0
-            access_denied_count = sum(
-                1 for r in rows if r["error_code"] in ACCESS_DENIED_CODES
-            )
+            access_denied_count = sum(1 for r in rows if r["error_code"] in ACCESS_DENIED_CODES)
             throttle_count = sum(1 for r in rows if r["error_code"] in THROTTLE_CODES)
             timeout_count = sum(1 for r in rows if r["error_code"] in TIMEOUT_CODES)
             http_503_count = sum(

@@ -90,9 +90,7 @@ DOMAIN_TEMPLATES: dict[str, dict[str, Any]] = {
                     "Sid": "AllowSendToLambdaDlq",
                     "Effect": "Allow",
                     "Action": ["sqs:SendMessage"],
-                    "Resource": (
-                        "arn:aws:sqs:us-east-1:123456789012:incident-radar-enricher-dlq"
-                    ),
+                    "Resource": ("arn:aws:sqs:us-east-1:123456789012:incident-radar-enricher-dlq"),
                 }
             ],
         },
