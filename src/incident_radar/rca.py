@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -18,18 +19,12 @@ DOMAIN_TEMPLATES: dict[str, dict[str, Any]] = {
         "severity": "HIGH",
         "title": "SSE-KMS GenerateDataKey & S3 PutObject AccessDenied Spike",
         "error_codes": ["KMS.AccessDeniedException", "AccessDenied"],
-        "root_cause_summary": (
-            "The ingestion role (incident-radar-ingest-role) received sustained HTTP 403 "
-            "responses on kms:GenerateDataKey and s3:PutObject. Both the IAM identity policy "
-            "and the customer-managed KMS key policy must allow the action; missing key-user "
-            "grant or an explicit deny blocks SSE-KMS encrypted writes to bronze/."
-        ),
         "remediation_steps": (
             "Evaluate explicit Deny statements, SCPs, and permission boundaries first.",
-            "Verify the ingest role's identity policy allows s3:PutObject only on the bronze/ "
+            "Verify the caller's identity policy allows s3:PutObject only on the target "
             "prefix and kms:GenerateDataKey / kms:Decrypt on the specific CMK ARN.",
-            "Update the KMS Key Policy to grant Key User access to incident-radar-ingest-role "
-            "scoped with kms:ViaService = s3.us-east-1.amazonaws.com.",
+            "Update the KMS Key Policy to delegate data-plane actions via kms:ViaService "
+            "for S3 and SNS (both IAM policy and KMS Key Policy must allow the operation).",
             "Confirm requests enforce TLS (aws:SecureTransport) and SSE-KMS headers.",
             "Validate recovery with a single synthetic PutObject and verify CloudTrail shows "
             "status 200 before replaying failed batches.",
@@ -44,7 +39,7 @@ DOMAIN_TEMPLATES: dict[str, dict[str, Any]] = {
                     "Resource": "arn:aws:s3:::incident-radar-telemetry-dev/bronze/*",
                 },
                 {
-                    "Sid": "AllowKmsViaS3Only",
+                    "Sid": "AllowKmsViaS3AndSns",
                     "Effect": "Allow",
                     "Action": ["kms:GenerateDataKey", "kms:Decrypt"],
                     "Resource": (
@@ -53,7 +48,10 @@ DOMAIN_TEMPLATES: dict[str, dict[str, Any]] = {
                     ),
                     "Condition": {
                         "StringEquals": {
-                            "kms:ViaService": "s3.us-east-1.amazonaws.com",
+                            "kms:ViaService": [
+                                "s3.us-east-1.amazonaws.com",
+                                "sns.us-east-1.amazonaws.com",
+                            ]
                         }
                     },
                 },
@@ -66,14 +64,8 @@ DOMAIN_TEMPLATES: dict[str, dict[str, Any]] = {
         "severity": "CRITICAL",
         "title": "Lambda 30s Timeouts Exhausting Reserved Concurrency & Causing Throttles",
         "error_codes": ["Task.TimedOut", "TooManyRequestsException"],
-        "root_cause_summary": (
-            "incident-radar-enricher hit repeated 30-second Task.TimedOut failures (504), "
-            "holding reserved concurrency slots (limit: 10) until queued invocations failed "
-            "with TooManyRequestsException (429). Root pattern matches a slow/stalled downstream "
-            "dependency without an aggressive client timeout or circuit breaker."
-        ),
         "remediation_steps": (
-            "Inspect CloudWatch Logs for the enricher function to pinpoint the stalled "
+            "Inspect CloudWatch Logs for the affected function to pinpoint the stalled "
             "downstream call and confirm HTTP client timeouts are shorter than Lambda timeout.",
             "Temporarily increase reserved concurrency only after confirming downstream capacity "
             "can absorb the load (avoid amplifying an outage).",
@@ -101,18 +93,12 @@ DOMAIN_TEMPLATES: dict[str, dict[str, Any]] = {
         "severity": "HIGH",
         "title": "Single-Client API Retry Storm Driving 503 Errors & Cost Anomaly",
         "error_codes": ["ServiceUnavailableException"],
-        "root_cause_summary": (
-            "A sharp surge of API Gateway requests originating from partner-sync-client "
-            "(198.51.100.77) saturated backend capacity, returning ~60% HTTP 503 errors while "
-            "driving an order-of-magnitude spike in per-window estimated AWS request cost. "
-            "Pattern is classic unthrottled client retry amplification without exponential backoff."
-        ),
         "remediation_steps": (
             "Verify source IP and principal ARN in Silver evidence to confirm whether traffic "
             "is a misbehaving partner integration rather than distributed abuse.",
             "Apply an AWS WAF rate-based rule or API Gateway Usage Plan throttling cap scoped "
             "to the offending client/API key immediately.",
-            "Coordinate with the partner owner to enable exponential backoff with full jitter "
+            "Coordinate with the client owner to enable exponential backoff with full jitter "
             "and cap maximum retry attempts.",
             "Confirm AWS Budgets and Cost Anomaly Detection alerts are active to bound FinOps "
             "blast radius on future retry storms.",
@@ -135,6 +121,68 @@ DOMAIN_TEMPLATES: dict[str, dict[str, Any]] = {
         "runbook_path": "docs/runbooks/api-burst-cost-anomaly.md",
     },
 }
+
+
+def _most_common(evidence: list[dict[str, Any]], key: str, fallback: str) -> str:
+    values = [str(ev[key]) for ev in evidence if ev.get(key)]
+    if not values:
+        return fallback
+    return Counter(values).most_common(1)[0][0]
+
+
+def _render_summary(domain: str, evidence: list[dict[str, Any]]) -> str:
+    principal = _most_common(evidence, "principal_arn", "unknown principal")
+    source_ip = _most_common(evidence, "source_ip", "unknown IP")
+    resource = _most_common(evidence, "resource_arn", "unknown resource")
+    prefix = "Template hypothesis (from Silver evidence):"
+
+    if domain == "iam_kms_s3":
+        return (
+            f"{prefix} Caller {principal} (source IP {source_ip}) hit sustained HTTP 403 "
+            f"responses targeting {resource}. For SSE-KMS writes, both the IAM identity policy "
+            "and the customer-managed KMS key policy must allow the action; verify missing "
+            "key-user grants or explicit denies."
+        )
+    if domain == "lambda_compute":
+        return (
+            f"{prefix} Function {resource} (caller {principal}) experienced repeated timeout "
+            "and/or throttle failures. Pattern is consistent with slow downstream dependencies "
+            "holding reserved concurrency slots until queued invocations fail with HTTP 429."
+        )
+    return (
+        f"{prefix} Elevated API Gateway HTTP 503 responses and estimated cost spike observed "
+        f"on {resource} with top caller {principal} (source IP {source_ip}). Pattern matches "
+        "unthrottled client retry amplification without exponential backoff."
+    )
+
+
+def _render_policy_snippet(
+    domain: str,
+    template_snippet: dict[str, Any] | None,
+    evidence: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    if template_snippet is None:
+        return None
+    snippet = deepcopy(template_snippet)
+    if domain == "iam_kms_s3":
+        kms_arns = [
+            str(ev["resource_arn"])
+            for ev in evidence
+            if str(ev.get("resource_arn", "")).startswith("arn:aws:kms:")
+        ]
+        s3_arns = [
+            str(ev["resource_arn"])
+            for ev in evidence
+            if str(ev.get("resource_arn", "")).startswith("arn:aws:s3:::")
+        ]
+        for stmt in snippet.get("Statement", []):
+            if stmt.get("Sid") == "AllowKmsViaS3AndSns" and kms_arns:
+                stmt["Resource"] = Counter(kms_arns).most_common(1)[0][0]
+            elif stmt.get("Sid") == "AllowBronzePutObjectScoped" and s3_arns:
+                top_s3 = Counter(s3_arns).most_common(1)[0][0]
+                bucket_prefix = top_s3.split("/", 1)[0]
+                stmt["Resource"] = f"{bucket_prefix}/bronze/*"
+    return snippet
 
 
 def _merge_episodes(window_indices: list[int], max_gap: int = 1) -> list[tuple[int, int]]:
@@ -234,9 +282,11 @@ def build_incidents(
                 duration_minutes=(end_w - start_w + 1) * 5,
                 triggered_metrics=triggered_metrics,
                 peak_signals=peak_signals,
-                root_cause_summary=str(template["root_cause_summary"]),
+                root_cause_summary=_render_summary(domain, evidence),
                 remediation_steps=tuple(template["remediation_steps"]),
-                iam_kms_policy_snippet=template["iam_kms_policy_snippet"],
+                iam_kms_policy_snippet=_render_policy_snippet(
+                    domain, template["iam_kms_policy_snippet"], evidence
+                ),
                 runbook_path=str(template["runbook_path"]),
                 evidence_events=tuple(evidence),
             )

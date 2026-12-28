@@ -129,6 +129,16 @@ def _render_svg_chart(
     )
 
 
+def _escape_md(value: object) -> str:
+    text = str(value).replace("\r", " ").replace("\n", " ")
+    return (
+        text.replace("|", "\\|")
+        .replace("`", "\\`")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+
+
 def _build_markdown(
     metadata: dict[str, Any],
     stats: PipelineStats,
@@ -181,7 +191,7 @@ def _build_markdown(
                 f"- **Peak Signals**: `{json.dumps(inc.peak_signals, sort_keys=True)}`",
                 f"- **Runbook**: `{inc.runbook_path}`",
                 "",
-                f"**Root Cause Summary**: {inc.root_cause_summary}",
+                f"**Root Cause Summary**: {_escape_md(inc.root_cause_summary)}",
                 "",
                 "**Remediation Steps**:",
                 "",
@@ -215,9 +225,10 @@ def _build_markdown(
             )
             for ev in inc.evidence_events:
                 lines.append(
-                    f"| `{ev['event_id']}` | w{ev['window_index']} | `{ev['source_service']}` | "
-                    f"`{ev['error_code']}` | {ev['status_code']} | {ev['latency_ms']} | "
-                    f"`{ev['resource_arn']}` |"
+                    f"| `{_escape_md(ev['event_id'])}` | w{ev['window_index']} | "
+                    f"`{_escape_md(ev['source_service'])}` | "
+                    f"`{_escape_md(ev['error_code'])}` | {ev['status_code']} | "
+                    f"{ev['latency_ms']} | `{_escape_md(ev['resource_arn'])}` |"
                 )
         lines.append("")
 

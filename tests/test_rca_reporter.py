@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from incident_radar.detector import detect_anomalies
@@ -71,6 +72,48 @@ class TestRcaAndReporter(unittest.TestCase):
             self.assertIn("<svg", html_text)
             self.assertNotIn("http://", html_text)
             self.assertNotIn("https://", html_text)
+
+    def test_rca_uses_observed_evidence_and_escapes_markdown(self) -> None:
+        raw = generate_telemetry(seed=42, num_windows=72, inject_faults=True)
+        custom_events = [
+            replace(
+                ev,
+                source_ip="203.0.113.9",
+                principal_arn="arn:aws:iam::999988887777:role/custom-worker",
+                resource_arn=ev.resource_arn + "<script>|pipe"
+                if ev.fault_scenario == "api_burst_cost_anomaly"
+                else ev.resource_arn,
+            )
+            if ev.fault_scenario == "api_burst_cost_anomaly"
+            else ev
+            for ev in raw
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "custom"
+            db_path = out_dir / "radar.db"
+            windows, stats = run_medallion_pipeline(custom_events, db_path)
+            alerts, evaluation = detect_anomalies(windows)
+            incidents = build_incidents(windows, alerts, db_path)
+            api_inc = [i for i in incidents if i.scenario == "api_burst_cost_anomaly"][0]
+            self.assertIn("203.0.113.9", api_inc.root_cause_summary)
+            self.assertIn("custom-worker", api_inc.root_cause_summary)
+            self.assertNotIn("198.51.100.77", api_inc.root_cause_summary)
+            self.assertNotIn("partner-sync-client", api_inc.root_cause_summary)
+            self.assertIn("Template hypothesis", api_inc.root_cause_summary)
+
+            paths = write_reports(
+                output_dir=out_dir,
+                metadata={"mode": "custom", "seed": 42, "runtime_ms": 10.0},
+                stats=stats,
+                windows=windows,
+                alerts=alerts,
+                evaluation=evaluation,
+                incidents=incidents,
+            )
+            md_text = paths["markdown"].read_text(encoding="utf-8")
+            self.assertNotIn("<script>", md_text)
+            self.assertIn("&lt;script&gt;", md_text)
+            self.assertIn("\\|pipe", md_text)
 
 
 if __name__ == "__main__":

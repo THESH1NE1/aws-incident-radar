@@ -20,9 +20,9 @@ variable "notification_email" {
 }
 
 variable "enable_cost_anomaly_detection" {
-  description = "Whether to provision an AWS Cost Anomaly Detection monitor and subscription."
+  description = "Provision an AWS services Cost Anomaly Detection monitor (false by default because AWS allows only one per account and may already have a default monitor)."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "anomaly_threshold_usd" {

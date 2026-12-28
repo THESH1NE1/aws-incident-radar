@@ -95,16 +95,21 @@ def run_medallion_pipeline(
     try:
         conn.executescript(SCHEMA_SQL)
 
-        before_changes = conn.total_changes
+        # Validate all input events before opening any write transaction so a
+        # malformed payload can never commit partial Bronze rows and poison the DB.
+        validated_events = [TelemetryEvent.from_dict(event.to_dict()) for event in events]
         bronze_rows = [
             (
                 event.event_id,
                 ingested_at,
-                json.dumps(event.to_dict(), sort_keys=True),
+                json.dumps(event.to_dict(), sort_keys=True, allow_nan=False),
             )
-            for event in events
+            for event in validated_events
         ]
+
+        # Run Bronze -> Silver -> Gold inside a single atomic transaction
         with conn:
+            before_changes = conn.total_changes
             conn.executemany(
                 """
                 INSERT OR IGNORE INTO bronze_events (event_id, ingested_at, raw_payload)
@@ -112,39 +117,36 @@ def run_medallion_pipeline(
                 """,
                 bronze_rows,
             )
-        bronze_inserted = conn.total_changes - before_changes
+            bronze_inserted = conn.total_changes - before_changes
 
-        # Transform Bronze -> Silver deterministically
-        silver_rows: list[tuple[Any, ...]] = []
-        cursor = conn.execute("SELECT raw_payload FROM bronze_events ORDER BY event_id")
-        for row in cursor:
-            payload = json.loads(row["raw_payload"])
-            status_code = int(payload["status_code"])
-            error_code = payload.get("error_code")
-            is_error = 1 if (status_code >= 400 or error_code is not None) else 0
-            silver_rows.append(
-                (
-                    payload["event_id"],
-                    payload["timestamp"],
-                    payload["window_start"],
-                    int(payload["window_index"]),
-                    payload["source_service"],
-                    payload["event_name"],
-                    payload["resource_arn"],
-                    payload["principal_arn"],
-                    payload["source_ip"],
-                    status_code,
-                    is_error,
-                    error_code,
-                    payload.get("error_message"),
-                    float(payload["latency_ms"]),
-                    float(payload["estimated_cost_usd"]),
-                    1 if payload.get("is_injected_fault") else 0,
-                    payload.get("fault_scenario"),
+            # Transform Bronze -> Silver deterministically
+            silver_rows: list[tuple[Any, ...]] = []
+            cursor = conn.execute("SELECT raw_payload FROM bronze_events ORDER BY event_id")
+            for row in cursor:
+                ev = TelemetryEvent.from_dict(json.loads(row["raw_payload"]))
+                is_error = 1 if (ev.status_code >= 400 or ev.error_code is not None) else 0
+                silver_rows.append(
+                    (
+                        ev.event_id,
+                        ev.timestamp,
+                        ev.window_start,
+                        ev.window_index,
+                        ev.source_service,
+                        ev.event_name,
+                        ev.resource_arn,
+                        ev.principal_arn,
+                        ev.source_ip,
+                        ev.status_code,
+                        is_error,
+                        ev.error_code,
+                        ev.error_message,
+                        ev.latency_ms,
+                        ev.estimated_cost_usd,
+                        1 if ev.is_injected_fault else 0,
+                        ev.fault_scenario,
+                    )
                 )
-            )
 
-        with conn:
             conn.executemany(
                 """
                 INSERT OR REPLACE INTO silver_events (
@@ -272,7 +274,7 @@ def fetch_silver_evidence(
         "error_message, latency_ms, estimated_cost_usd "
         "FROM silver_events "
         f"WHERE window_index BETWEEN ? AND ? AND error_code IN ({placeholders}) "
-        "ORDER BY is_injected_fault DESC, latency_ms DESC, timestamp ASC "
+        "ORDER BY latency_ms DESC, timestamp ASC, event_id ASC "
         "LIMIT ?"
     )
     params: list[Any] = [start_window, end_window, *error_codes, limit]

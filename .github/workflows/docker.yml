@@ -30,17 +30,23 @@ jobs:
   build-and-scan:
     name: Build, Hardened Smoke Test & Trivy Scan
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Validate docker-compose configuration
+        run: docker compose config --quiet
 
       - name: Build container image (no push)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           push: false
@@ -49,23 +55,28 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Run hardened container smoke test
+      - name: Run hardened container smoke test (named volume)
         run: |
-          mkdir -p /tmp/radar-out
-          chmod 777 /tmp/radar-out
+          docker volume create radar-ci-out
+          trap 'docker volume rm radar-ci-out >/dev/null 2>&1 || true' EXIT
           docker run --rm \
             --read-only \
             --cap-drop=ALL \
             --security-opt=no-new-privileges \
             --tmpfs /tmp:size=64M,noexec,nosuid \
-            -v /tmp/radar-out:/work/output \
+            -v radar-ci-out:/work/output \
             aws-incident-radar:ci run --output-dir /work/output --seed 42
-          test -s /tmp/radar-out/report.json
-          test -s /tmp/radar-out/report.md
-          test -s /tmp/radar-out/dashboard.html
+          docker run --rm --entrypoint python -v radar-ci-out:/work/output:ro \
+            aws-incident-radar:ci -c "
+          from pathlib import Path
+          for name in ('report.json', 'report.md', 'dashboard.html'):
+              p = Path('/work/output') / name
+              assert p.is_file() and p.stat().st_size > 0, f'missing {p}'
+          print('Named volume smoke test passed.')
+          "
 
       - name: Trivy container image scan
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: aws-incident-radar:ci
           severity: HIGH,CRITICAL

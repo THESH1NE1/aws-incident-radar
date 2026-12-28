@@ -94,6 +94,64 @@ class TestCliE2E(unittest.TestCase):
             self.assertEqual(len(report["incidents"]), 0)
             self.assertEqual(report["evaluation"]["fp"], 0)
 
+    def test_reusing_output_dir_resets_default_db(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "shared"
+            first = subprocess.run(
+                [sys.executable, "-m", "incident_radar", "run", "--output-dir", str(out_dir)],
+                cwd=str(REPO_ROOT),
+                env=self._env(),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(first.returncode, 0, msg=first.stderr)
+            second = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "incident_radar",
+                    "run",
+                    "--no-faults",
+                    "--output-dir",
+                    str(out_dir),
+                ],
+                cwd=str(REPO_ROOT),
+                env=self._env(),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(second.returncode, 0, msg=second.stderr)
+            report = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(report["incidents"]), 0)
+            self.assertEqual(report["evaluation"]["tp"], 0)
+
+    def test_malformed_input_returns_clean_exit_code(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "bad.jsonl"
+            bad.write_text("[]\n", encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "incident_radar",
+                    "run",
+                    "--input",
+                    str(bad),
+                    "--output-dir",
+                    str(Path(tmp) / "out"),
+                ],
+                cwd=str(REPO_ROOT),
+                env=self._env(),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("Error:", proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

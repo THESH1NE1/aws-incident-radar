@@ -8,12 +8,9 @@ data "aws_iam_policy_document" "lambda_assume_role" {
       type        = "Service"
       identifiers = ["lambda.amazonaws.com"]
     }
-
-    condition {
-      test     = "StringEquals"
-      variable = "aws:SourceAccount"
-      values   = [var.account_id]
-    }
+    # Note: Restrict which callers can attach this role via iam:PassRole rather
+    # than aws:SourceAccount/aws:SourceArn on the trust policy (those keys are
+    # intended for resource-based policies invoking Lambda functions).
   }
 }
 
@@ -26,7 +23,7 @@ resource "aws_iam_role" "ingest_role" {
 
 data "aws_iam_policy_document" "ingest_policy" {
   statement {
-    sid    = "AllowScopedS3BronzeSilverWrite"
+    sid    = "AllowScopedS3MedallionWrite"
     effect = "Allow"
     actions = [
       "s3:PutObject",
@@ -35,6 +32,7 @@ data "aws_iam_policy_document" "ingest_policy" {
     resources = [
       "${var.bucket_arn}/bronze/*",
       "${var.bucket_arn}/silver/*",
+      "${var.bucket_arn}/gold/*",
     ]
   }
 
@@ -52,12 +50,13 @@ data "aws_iam_policy_document" "ingest_policy" {
       values = [
         "bronze/*",
         "silver/*",
+        "gold/*",
       ]
     }
   }
 
   statement {
-    sid    = "AllowKmsViaS3Only"
+    sid    = "AllowKmsViaS3AndSns"
     effect = "Allow"
     actions = [
       "kms:GenerateDataKey",
@@ -69,10 +68,15 @@ data "aws_iam_policy_document" "ingest_policy" {
     condition {
       test     = "StringEquals"
       variable = "kms:ViaService"
-      values   = ["s3.${var.aws_region}.amazonaws.com"]
+      values = [
+        "s3.${var.aws_region}.amazonaws.com",
+        "sns.${var.aws_region}.amazonaws.com",
+      ]
     }
   }
 
+  # Lambda functions using this role should set logging_config.log_group to
+  # the provisioned log group ARN so logs stay within this scoped grant.
   statement {
     sid    = "AllowScopedCloudWatchLogsWrite"
     effect = "Allow"

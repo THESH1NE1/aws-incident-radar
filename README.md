@@ -23,7 +23,7 @@ flowchart LR
     subgraph AWS["Production AWS Target (infra/terraform/)"]
         S3["S3 Medallion Lake<br/>(CMK SSE-KMS + TLS-only<br/>+ lifecycle tiering)"]
         CW["CloudWatch Logs & Alarm<br/>+ Encrypted SNS"]
-        IAM["Least-Privilege IAM<br/>(kms:ViaService, no *)"]
+        IAM["Least-Privilege IAM<br/>(kms:ViaService S3+SNS)"]
         BUD["AWS Budgets +<br/>Cost Anomaly Detection"]
     end
 
@@ -42,7 +42,7 @@ flowchart LR
   - One-sided **EWMA Control Chart** (`λ = 0.25`, `L = 3.0`, $\text{UCL} = \mu_0 + L\sigma_0\sqrt{\lambda / (2 - \lambda)}$) for sustained shifts.
   - **Anti-baseline-poisoning**: Alerted windows do not update the rolling history or EWMA state, preventing mid-outage drift and post-recovery tail false positives.
   - **Sparse-count guardrails**: Per-metric `min_std` floor and `min_abs_threshold` ignore isolated benign 1-event blips.
-- **Deterministic Domain RCA** (`src/incident_radar/rca.py`): Groups co-occurring alerts into chronologically numbered episodes (`INC-001`–`INC-003`), attaches cross-cutting signals (`error_rate`, `p95_latency_ms`, `estimated_cost_usd`) to the active root domain, pulls real error evidence from `silver_events`, embeds least-privilege IAM/KMS remediation snippets (`kms:ViaService`, zero `*` wildcards), and links to [`docs/runbooks/`](docs/runbooks/).
+- **Deterministic Domain RCA** (`src/incident_radar/rca.py`): Groups co-occurring alerts into chronologically numbered episodes (`INC-001`–`INC-003`), attaches cross-cutting signals (`error_rate`, `p95_latency_ms`, `estimated_cost_usd`) to the active root domain, pulls real error evidence from `silver_events` (without reading ground-truth labels), populates hypothesis text dynamically from observed principal/IP/resource ARNs, embeds least-privilege IAM/KMS remediation snippets (`kms:ViaService` for S3 & SNS), and links to [`docs/runbooks/`](docs/runbooks/).
 - **Zero-CDN Reports** (`src/incident_radar/reporter.py`): Generates `report.json`, `report.md`, and a fully self-contained `dashboard.html` with 4 inline SVG time-series charts and shaded incident bands (zero external URLs, scripts, or fonts).
 
 ## Measured Local Benchmark Results
@@ -52,7 +52,7 @@ All metrics below were captured directly from local runs on Windows (`Python 3.1
 | Run Mode | Events | DB Size | Runtime | TP / FP / FN / TN | Precision | Recall | F1 | FPR | Incidents |
 | --- | ---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: | :---: |
 | `fault_injected` | 6,678 | 7,397,376 B | 301.9 ms | 18 / 0 / 0 / 42 | 1.0000 | 1.0000 | 1.0000 | 0.0000 | 3 (`INC-001`–`INC-003`) |
-| `baseline` (`--no-faults`) | 5,084 | 5,414,912 B | 228.6 ms | 0 / 0 / 0 / 60 | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0 (`none`) |
+| `baseline` (`--no-faults`) | 5,084 | 5,414,912 B | 228.6 ms | 0 / 0 / 0 / 60 | N/A | N/A | N/A | 0.0000 | 0 (`none`) |
 
 ### Detected Incidents (`seed=42`)
 
@@ -96,20 +96,22 @@ pytest --cov=incident_radar --cov-report=term-missing --cov-fail-under=85
 
 ## Hardened Docker Usage
 
-Multi-stage `python:3.12-slim` image running as non-root UID `1001:1001` with `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, and a size-capped `tmpfs` mount:
+Multi-stage `python:3.12-slim` image running as non-root UID `1001:1001` with `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, a size-capped `tmpfs` mount, and a Docker named volume (`radar_output`) so Linux runs avoid host bind-mount permission errors:
 
 ```bash
 docker compose up --build
 ```
 
+> If you prefer a Linux host bind mount instead of the named volume, create the directory and `chown 1001:1001` first so UID `1001` can write the SQLite DB and reports.
+
 ## Production AWS IaC & Security Controls (`infra/terraform/`)
 
 Requires **Terraform `>= 1.10.0`** and `hashicorp/aws ~> 5.80`.
 
-- `modules/observability`: Rotating customer-managed KMS key (CMK) encrypting S3 (with `bucket_key_enabled = true`), CloudWatch Logs (30-day retention + `AccessDenied` metric filter & alarm), and SNS; S3 public access block, versioning, `BucketOwnerEnforced`, TLS-only + SSE-KMS bucket policy, and lifecycle tiering (`STANDARD_IA` at 30d → `GLACIER_IR` at 90d → expiration at 365d).
-- `modules/iam_least_priv`: Least-privilege `ingest_role` and MFA-gated `analyst_readonly_role` scoped to exact S3 prefixes, log group ARN, SNS ARN, and KMS CMK ARN with `kms:ViaService = "s3.<region>.amazonaws.com"`. Zero wildcard `*` IAM actions or resources.
-- `modules/budget_guard`: Monthly AWS Budgets alert (80% actual / 100% forecasted) plus optional AWS Cost Anomaly Detection monitor and daily email subscription.
-- `environments/dev`: Composes all modules with a commented S3 remote backend configured for Terraform 1.10+ native lockfile locking (`use_lockfile = true`, no DynamoDB table required) and [`terraform.tfvars.example`](infra/terraform/environments/dev/terraform.tfvars.example).
+- `modules/observability`: Rotating customer-managed KMS key (CMK) delegating data-plane `kms:Decrypt`/`kms:GenerateDataKey` to account IAM via `kms:ViaService` (`s3` + `sns`), encrypting S3 (with `bucket_key_enabled = true`), CloudWatch Logs (30-day retention + `*AccessDenied*` metric filter & alarm), and SNS; S3 public access block, versioning, `BucketOwnerEnforced`, `prevent_destroy` guards, TLS-only (`s3:*`) + `StringNotEqualsIfExists` SSE-KMS/CMK enforcement, and lifecycle tiering (`STANDARD_IA` at 30d → `GLACIER_IR` at 90d → expiration at 365d).
+- `modules/iam_least_priv`: Least-privilege `ingest_role` and MFA-gated `analyst_readonly_role` whose IAM identity policies contain zero wildcard actions (`*`) and scope resources to exact S3 prefixes (`bronze/*`, `silver/*`, `gold/*`), log group ARN, SNS ARN, and KMS CMK ARN with `kms:ViaService` (`s3` + `sns`).
+- `modules/budget_guard`: Monthly AWS Budgets alert (80% actual / 100% forecasted) plus optional AWS Cost Anomaly Detection monitor (default `false` since AWS permits only one AWS-services monitor per account).
+- `environments/dev`: Composes all modules with `allowed_account_ids = [var.account_id]`, a commented S3 remote backend for Terraform 1.10+ native lockfile locking (`use_lockfile = true`, no DynamoDB table required), and [`terraform.tfvars.example`](infra/terraform/environments/dev/terraform.tfvars.example).
 
 ```bash
 cd infra/terraform/environments/dev
@@ -121,11 +123,11 @@ terraform validate
 
 ## CI/CD Workflows (`.github/workflows/`)
 
-Every workflow declares top-level `permissions: {}`, least-privilege per-job permissions, `concurrency` cancellation, and no mutable `@main`/`@master`/`@latest` references:
+Every workflow declares top-level `permissions: {}`, least-privilege per-job permissions (`timeout-minutes: 15`), `persist-credentials: false`, `concurrency` cancellation, and **40-character commit-SHA-pinned Actions** (no mutable branch/version tags):
 
-- [`ci.yml`](.github/workflows/ci.yml): Python `3.12` / `3.13` matrix running `ruff check`, `ruff format --check`, `pytest --cov --cov-fail-under=85`, and both CLI smoke tests.
-- [`terraform.yml`](.github/workflows/terraform.yml): `terraform fmt -check`, `terraform validate` across all 3 modules + `dev`, and Trivy IaC config scan (`HIGH,CRITICAL`).
-- [`docker.yml`](.github/workflows/docker.yml): Buildx build, hardened container smoke test (`--read-only --cap-drop=ALL`), and Trivy image scan.
+- [`ci.yml`](.github/workflows/ci.yml): Python `3.11` / `3.12` / `3.13` matrix running `ruff check`, `ruff format --check`, `pytest --cov --cov-fail-under=85`, and both CLI smoke tests.
+- [`terraform.yml`](.github/workflows/terraform.yml): `terraform fmt -check`, `terraform validate` across all 3 modules + `dev`, and Trivy IaC config scan (`HIGH,CRITICAL`, `exit-code: "1"` with documented dev exception in [`.trivyignore`](infra/terraform/.trivyignore)).
+- [`docker.yml`](.github/workflows/docker.yml): `docker compose config --quiet`, Buildx build, hardened named-volume container smoke test (`--read-only --cap-drop=ALL`), and Trivy image scan.
 - [`dependabot.yml`](.github/dependabot.yml): Weekly updates for `github-actions`, `pip`, `docker`, and `terraform`.
 
 > **Verified green in GitHub Actions** (`main` commit `333041b`): Python `3.12` & `3.13` passed `ruff check`, `ruff format --check`, dual CLI smoke tests, and `pytest --cov` (`15/15` passed, **`85.23%`** coverage); Terraform passed `fmt -check`, `validate` across all 3 modules + `dev`, and Trivy IaC scanning; Docker passed Buildx build, hardened `--read-only --cap-drop=ALL` smoke testing, and Trivy image scanning.
@@ -134,7 +136,6 @@ Every workflow declares top-level `permissions: {}`, least-privilege per-job per
 
 - **Architecture Decision Records**: [`docs/adr/0001`](docs/adr/0001-sqlite-local-medallion-and-aws-migration.md) (SQLite → S3/Athena migration) · [`docs/adr/0002`](docs/adr/0002-statistical-anomaly-detection-and-deterministic-rca.md) (Rolling Z-score + EWMA & deterministic RCA)
 - **Operational Runbooks**: [`iam-kms-s3-access-denied.md`](docs/runbooks/iam-kms-s3-access-denied.md) · [`lambda-timeout-throttle.md`](docs/runbooks/lambda-timeout-throttle.md) · [`api-burst-cost-anomaly.md`](docs/runbooks/api-burst-cost-anomaly.md)
-- **Career & Interview Guide**: [`docs/INTERVIEW_GUIDE.md`](docs/INTERVIEW_GUIDE.md)
 
 ## Honest Limitations
 

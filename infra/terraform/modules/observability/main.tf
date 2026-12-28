@@ -24,7 +24,33 @@ data "aws_iam_policy_document" "telemetry_kms_policy" {
       "kms:ScheduleKeyDeletion",
       "kms:CancelKeyDeletion",
     ]
-    resources = ["arn:aws:kms:${var.aws_region}:${var.account_id}:key/*"]
+    resources = ["*"] # In a KMS key policy, "*" refers only to this key.
+  }
+
+  statement {
+    sid    = "DelegateDataPlaneToIamViaS3AndSns"
+    effect = "Allow"
+
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:aws:iam::${var.account_id}:root"]
+    }
+
+    actions = [
+      "kms:Decrypt",
+      "kms:GenerateDataKey",
+      "kms:DescribeKey",
+    ]
+    resources = ["*"] # In a KMS key policy, "*" refers only to this key.
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values = [
+        "s3.${var.aws_region}.amazonaws.com",
+        "sns.${var.aws_region}.amazonaws.com",
+      ]
+    }
   }
 
   statement {
@@ -44,12 +70,12 @@ data "aws_iam_policy_document" "telemetry_kms_policy" {
       "kms:GenerateDataKey",
       "kms:DescribeKey",
     ]
-    resources = ["arn:aws:kms:${var.aws_region}:${var.account_id}:key/*"]
+    resources = ["*"] # In a KMS key policy, "*" refers only to this key.
 
     condition {
-      test     = "ArnLike"
+      test     = "StringEquals"
       variable = "kms:EncryptionContext:aws:logs:arn"
-      values   = ["arn:aws:logs:${var.aws_region}:${var.account_id}:log-group:/aws/incident-radar/${var.name_prefix}*"]
+      values   = ["arn:aws:logs:${var.aws_region}:${var.account_id}:log-group:/aws/incident-radar/${var.name_prefix}/telemetry"]
     }
   }
 
@@ -66,12 +92,18 @@ data "aws_iam_policy_document" "telemetry_kms_policy" {
       "kms:Decrypt",
       "kms:GenerateDataKey",
     ]
-    resources = ["arn:aws:kms:${var.aws_region}:${var.account_id}:key/*"]
+    resources = ["*"] # In a KMS key policy, "*" refers only to this key.
 
     condition {
       test     = "StringEquals"
       variable = "aws:SourceAccount"
       values   = [var.account_id]
+    }
+
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = ["arn:aws:cloudwatch:${var.aws_region}:${var.account_id}:alarm:${var.name_prefix}-*"]
     }
   }
 }
@@ -83,6 +115,10 @@ resource "aws_kms_key" "telemetry" {
   policy                  = data.aws_iam_policy_document.telemetry_kms_policy.json
 
   tags = var.tags
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_kms_alias" "telemetry" {
@@ -94,6 +130,10 @@ resource "aws_s3_bucket" "telemetry_lake" {
   bucket = var.bucket_name
 
   tags = var.tags
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_s3_bucket_public_access_block" "telemetry_lake" {
@@ -172,11 +212,11 @@ data "aws_iam_policy_document" "telemetry_bucket_policy" {
     effect = "Deny"
 
     principals {
-      type        = "AWS"
-      identifiers = ["arn:aws:iam::${var.account_id}:root"]
+      type        = "*"
+      identifiers = ["*"]
     }
 
-    actions = ["s3:GetObject", "s3:PutObject", "s3:ListBucket"]
+    actions = ["s3:*"]
     resources = [
       aws_s3_bucket.telemetry_lake.arn,
       "${aws_s3_bucket.telemetry_lake.arn}/*",
@@ -190,21 +230,40 @@ data "aws_iam_policy_document" "telemetry_bucket_policy" {
   }
 
   statement {
-    sid    = "DenyUploadsWithoutSseKms"
+    sid    = "DenyUploadsWithWrongEncryption"
     effect = "Deny"
 
     principals {
-      type        = "AWS"
-      identifiers = ["arn:aws:iam::${var.account_id}:root"]
+      type        = "*"
+      identifiers = ["*"]
     }
 
     actions   = ["s3:PutObject"]
     resources = ["${aws_s3_bucket.telemetry_lake.arn}/*"]
 
     condition {
-      test     = "StringNotEquals"
+      test     = "StringNotEqualsIfExists"
       variable = "s3:x-amz-server-side-encryption"
       values   = ["aws:kms"]
+    }
+  }
+
+  statement {
+    sid    = "DenyUploadsWithWrongKmsKey"
+    effect = "Deny"
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.telemetry_lake.arn}/*"]
+
+    condition {
+      test     = "StringNotEqualsIfExists"
+      variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
+      values   = [aws_kms_key.telemetry.arn]
     }
   }
 }
@@ -249,6 +308,31 @@ data "aws_iam_policy_document" "sns_topic_policy" {
       variable = "aws:SourceAccount"
       values   = [var.account_id]
     }
+
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = ["arn:aws:cloudwatch:${var.aws_region}:${var.account_id}:alarm:${var.name_prefix}-*"]
+    }
+  }
+
+  statement {
+    sid    = "DenyInsecureSnsTransport"
+    effect = "Deny"
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.alerts.arn]
+
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
   }
 }
 
@@ -265,10 +349,12 @@ resource "aws_sns_topic_subscription" "email" {
   endpoint  = var.alert_email
 }
 
+# NOTE: CloudTrail / application log subscription feeding this log group is
+# configured externally depending on the target workload.
 resource "aws_cloudwatch_log_metric_filter" "access_denied" {
   name           = "${var.name_prefix}-access-denied"
   log_group_name = aws_cloudwatch_log_group.telemetry.name
-  pattern        = "{ ($.errorCode = \"AccessDenied\") || ($.errorCode = \"KMS.AccessDeniedException\") }"
+  pattern        = "{ ($.errorCode = \"*AccessDenied*\") }"
 
   metric_transformation {
     name          = "AccessDeniedCount"

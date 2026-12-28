@@ -1,0 +1,5 @@
+# Dev-environment exception: S3 server access logging is deferred to avoid
+# circular bucket/cost overhead in non-production environments. Production
+# deployments should enable a dedicated access-log bucket or CloudTrail S3
+# data events.
+AVD-AWS-0089

@@ -27,8 +27,5 @@ COPY --from=builder /install /usr/local
 WORKDIR /work
 USER 1001:1001
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD ["python", "-c", "import incident_radar; print(incident_radar.__version__)"]
-
 ENTRYPOINT ["incident-radar"]
 CMD ["run", "--output-dir", "/work/output"]

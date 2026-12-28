@@ -39,6 +39,12 @@ override.tf.json
 .terraformrc
 terraform.rc
 
+# Secrets & local-only files
+.env
+*.pem
+*.tfplan
+docs/INTERVIEW_GUIDE.local.md
+
 # IDE & OS
 .vscode/
 .idea/

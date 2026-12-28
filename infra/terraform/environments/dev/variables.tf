@@ -43,7 +43,7 @@ variable "monthly_budget_usd" {
 }
 
 variable "enable_cost_anomaly_detection" {
-  description = "Provision AWS Cost Anomaly Detection monitor and subscription."
+  description = "Provision an AWS services Cost Anomaly Detection monitor (false by default because AWS allows only one per account)."
   type        = bool
-  default     = true
+  default     = false
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from incident_radar.generator import generate_telemetry
@@ -72,6 +73,19 @@ class TestPipeline(unittest.TestCase):
             self.assertEqual(len(evidence), 5)
             allowed_codes = {"KMS.AccessDeniedException", "AccessDenied"}
             self.assertTrue(all(e["error_code"] in allowed_codes for e in evidence))
+
+    def test_malformed_event_does_not_poison_db(self) -> None:
+        good = generate_telemetry(seed=42, num_windows=24, inject_faults=False)
+        poison = replace(good[0], event_id="evt-poison", latency_ms=float("nan"))
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "atomic.db"
+            run_medallion_pipeline(good, db_path)
+            with self.assertRaises(ValueError):
+                run_medallion_pipeline([poison], db_path)
+            # Subsequent clean run must still succeed cleanly
+            _, stats = run_medallion_pipeline(good, db_path)
+            self.assertEqual(stats.bronze_total, len(good))
+            self.assertEqual(stats.silver_total, len(good))
 
 
 if __name__ == "__main__":

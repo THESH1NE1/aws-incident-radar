@@ -400,12 +400,16 @@ def write_events_jsonl(events: list[TelemetryEvent], path: Path) -> Path:
 
 
 def read_events_jsonl(path: Path) -> list[TelemetryEvent]:
-    """Load telemetry events from a UTF-8 JSON Lines file."""
+    """Load and validate telemetry events from a UTF-8 JSON Lines file."""
     events: list[TelemetryEvent] = []
     with path.open("r", encoding="utf-8") as fh:
-        for line in fh:
+        for line_no, line in enumerate(fh, start=1):
             stripped = line.strip()
             if not stripped:
                 continue
-            events.append(TelemetryEvent.from_dict(json.loads(stripped)))
+            try:
+                parsed = json.loads(stripped)
+                events.append(TelemetryEvent.from_dict(parsed))
+            except (json.JSONDecodeError, ValueError, TypeError, KeyError) as exc:
+                raise ValueError(f"{path}:{line_no}: invalid telemetry event: {exc}") from exc
     return events

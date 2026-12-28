@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -120,7 +121,15 @@ def _cmd_generate(args: argparse.Namespace) -> int:
 def _cmd_run(args: argparse.Namespace) -> int:
     started = time.perf_counter()
     output_dir: Path = args.output_dir
-    db_path: Path = args.db if args.db is not None else output_dir / "incident_radar.db"
+    if args.db is not None:
+        db_path: Path = args.db
+    else:
+        # Reset the default per-output-dir DB so reusing an output directory never
+        # mixes stale runs (pass --db explicitly to accumulate / test idempotency).
+        db_path = output_dir / "incident_radar.db"
+        for stale in (db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
+            if stale.exists():
+                stale.unlink()
 
     if args.input is not None:
         events = read_events_jsonl(args.input)
@@ -185,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_generate(args)
         if args.command == "run":
             return _cmd_run(args)
-    except (ValueError, FileNotFoundError) as exc:
+    except (ValueError, FileNotFoundError, OSError, sqlite3.Error) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     return 1
