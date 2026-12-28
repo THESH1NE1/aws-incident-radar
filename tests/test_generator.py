@@ -1,0 +1,58 @@
+"""Tests for deterministic telemetry generation and JSONL round-trip."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from incident_radar.generator import (
+    FAULT_WINDOWS,
+    generate_telemetry,
+    read_events_jsonl,
+    write_events_jsonl,
+)
+
+
+class TestGenerator(unittest.TestCase):
+    def test_seed_determinism(self) -> None:
+        first = generate_telemetry(seed=42, num_windows=72, inject_faults=True)
+        second = generate_telemetry(seed=42, num_windows=72, inject_faults=True)
+        self.assertEqual(first, second)
+        self.assertEqual(len({e.event_id for e in first}), len(first))
+
+    def test_different_seeds_produce_distinct_ids(self) -> None:
+        a = generate_telemetry(seed=42, num_windows=24, inject_faults=False)
+        b = generate_telemetry(seed=99, num_windows=24, inject_faults=False)
+        self.assertNotEqual(a[0].event_id, b[0].event_id)
+
+    def test_pure_baseline_has_no_injected_faults(self) -> None:
+        events = generate_telemetry(seed=42, num_windows=72, inject_faults=False)
+        self.assertEqual({e.window_index for e in events}, set(range(72)))
+        self.assertTrue(all(not e.is_injected_fault for e in events))
+        self.assertTrue(all(e.fault_scenario is None for e in events))
+
+    def test_fault_injection_covers_all_three_scenarios(self) -> None:
+        events = generate_telemetry(seed=42, num_windows=72, inject_faults=True)
+        scenarios = {e.fault_scenario for e in events if e.is_injected_fault}
+        self.assertEqual(scenarios, set(FAULT_WINDOWS.keys()))
+
+        # Ensure warmup windows (0..11) contain zero injected faults
+        warmup_faults = [e for e in events if e.window_index < 12 and e.is_injected_fault]
+        self.assertEqual(warmup_faults, [])
+
+    def test_jsonl_round_trip(self) -> None:
+        events = generate_telemetry(seed=7, num_windows=24, inject_faults=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "telemetry.jsonl"
+            write_events_jsonl(events, path)
+            loaded = read_events_jsonl(path)
+        self.assertEqual(loaded, events)
+
+    def test_invalid_window_count_raises(self) -> None:
+        with self.assertRaises(ValueError):
+            generate_telemetry(seed=42, num_windows=0)
+
+
+if __name__ == "__main__":
+    unittest.main()

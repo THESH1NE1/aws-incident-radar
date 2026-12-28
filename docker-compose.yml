@@ -1,0 +1,24 @@
+services:
+  incident-radar:
+    build:
+      context: .
+      target: runtime
+    image: aws-incident-radar:local
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=64M,noexec,nosuid
+    volumes:
+      - ./artifacts/docker-run:/work/output
+    command: ["run", "--output-dir", "/work/output", "--seed", "42"]
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M
+        reservations:
+          cpus: "0.25"
+          memory: 64M
