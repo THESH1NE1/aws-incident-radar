@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from incident_radar.cli import main as cli_main
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -151,6 +153,30 @@ class TestCliE2E(unittest.TestCase):
             self.assertEqual(proc.returncode, 2)
             self.assertIn("Error:", proc.stderr)
             self.assertNotIn("Traceback", proc.stderr)
+
+    def test_cli_main_in_process_coverage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            jsonl_path = tmp_path / "events.jsonl"
+            out_dir = tmp_path / "inproc"
+            self.assertEqual(
+                cli_main(["generate", "--output", str(jsonl_path), "--seed", "42"]),
+                0,
+            )
+            self.assertEqual(
+                cli_main(["run", "--input", str(jsonl_path), "--output-dir", str(out_dir)]),
+                0,
+            )
+            self.assertEqual(
+                cli_main(["run", "--no-faults", "--output-dir", str(out_dir)]),
+                0,
+            )
+            bad = tmp_path / "bad.jsonl"
+            bad.write_text("[]\n", encoding="utf-8")
+            self.assertEqual(
+                cli_main(["run", "--input", str(bad), "--output-dir", str(out_dir)]),
+                2,
+            )
 
 
 if __name__ == "__main__":
